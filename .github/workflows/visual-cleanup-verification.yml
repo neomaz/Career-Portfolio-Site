@@ -1,0 +1,83 @@
+name: Temporary visual cleanup verification
+on:
+  push:
+    branches: [verify/visual-cleanup-20261213]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install Playwright
+        run: |
+          python3 -m venv /tmp/ui-venv
+          /tmp/ui-venv/bin/pip install playwright==1.57.0
+          /tmp/ui-venv/bin/python -m playwright install --with-deps chromium
+      - name: Check current project visuals
+        run: |
+          /tmp/ui-venv/bin/python - <<'PY'
+          import json, threading, subprocess
+          from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+          from playwright.sync_api import sync_playwright
+          class Handler(SimpleHTTPRequestHandler):
+              def log_message(self,*args): pass
+          server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
+          threading.Thread(target=server.serve_forever,daemon=True).start()
+          url=f'http://127.0.0.1:{server.server_port}/'
+          blob=subprocess.check_output(['git','hash-object','index.html'],text=True).strip()
+          print('HTML blob',blob,flush=True)
+          assert blob=='e186a2b5343d36dbb86400971280e3e77b0c855e'
+          fails=[]
+          def check(label,ok,actual=None):
+              print(json.dumps({'test':label,'pass':bool(ok),'actual':actual},ensure_ascii=False),flush=True)
+              if not ok:fails.append(label)
+          with sync_playwright() as pw:
+              browser=pw.chromium.launch()
+              mobile=dict(pw.devices['iPhone 13']);mobile.pop('default_browser_type',None)
+              for mode,opts in [('desktop',{'viewport':{'width':1280,'height':900}}),('mobile',mobile)]:
+                  ctx=browser.new_context(**opts)
+                  p=ctx.new_page(); errors=[];bad=[]
+                  p.on('pageerror',lambda e:errors.append(str(e)))
+                  p.on('response',lambda r:bad.append(r.url) if r.request.resource_type in ('script','image') and r.status>=400 else None)
+                  p.goto(url,wait_until='load')
+                  p.locator('#classic-title').wait_for()
+                  data=p.evaluate("P.map(x=>({id:x.id,pending:!!x.pending,media:MEDIA[x.id]?.length||0,legacy:!!D.images[x.image]}))")
+                  check(mode+' 58 projects',len(data)==58,len(data))
+                  check(mode+' 67 gallery images',sum(x['media'] for x in data)==67)
+                  for x in data:
+                      id=x['id']
+                      p.evaluate("(id)=>go('project',id)",id)
+                      check(mode+' project '+id,p.evaluate("view==='project' && arg=== "+json.dumps(id)))
+                      check(mode+' no placeholder '+id,p.locator('text=설명용 개념 표현 · 실제 고객 화면 아님').count()==0)
+                      if id in ('054','039'):
+                          fig=p.locator('.project-diagram18')
+                          img=fig.locator('img')
+                          img.scroll_into_view_if_needed()
+                          p.wait_for_function("()=>{const i=document.querySelector('.project-diagram18 img');return i&&i.complete&&i.naturalWidth>0}")
+                          metrics=img.evaluate("(i)=>({w:i.clientWidth,h:i.clientHeight,nw:i.naturalWidth,nh:i.naturalHeight,overflow:i.getBoundingClientRect().right>innerWidth+1})")
+                          check(mode+' diagram '+id,fig.count()==1 and abs(metrics['w']/metrics['h']-metrics['nw']/metrics['nh'])<0.04 and not metrics['overflow'],metrics)
+                          check(mode+' enlarge '+id,fig.locator('a[target=_blank]').count()==2)
+                      elif not x['media'] and not x['legacy']:
+                          check(mode+' no blank graphic '+id,p.locator('main .figure,main .project-diagram18').count()==0)
+                      if x['media']:
+                          check(mode+' gallery preserved '+id,p.locator('.media-gallery .media-item').count()==x['media'])
+                  p.evaluate("go('home')")
+                  p.evaluate("go('project','054')")
+                  p.evaluate("go('project','039')")
+                  p.go_back()
+                  p.wait_for_function("()=>view==='project'&&arg==='054'")
+                  check(mode+' back',True)
+                  p.go_forward()
+                  p.wait_for_function("()=>view==='project'&&arg==='039'")
+                  check(mode+' forward',True)
+                  check(mode+' no JS or image HTTP errors',not errors and not bad,{'errors':errors,'bad':bad})
+                  ctx.close()
+              browser.close()
+          server.shutdown()
+          print('FAILED',fails,flush=True)
+          assert not fails,fails
+          PY
