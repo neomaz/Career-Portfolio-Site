@@ -1,0 +1,45 @@
+name: Temporary live media curation verification
+on:
+  push:
+    branches: [verify/media-curation-live-20261214]
+permissions:
+  contents: read
+jobs:
+  live:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify live HTML and all original media data chunks
+        run: |
+          set -eu
+          url='https://neomaz.github.io/Career-Portfolio-Site/'
+          expected='5e9b97306a0e710a3ce1ef9a7ca9e3ea9d292f16'
+          test "$(git hash-object index.html)" = "$expected"
+          matched=0
+          for attempt in $(seq 1 12); do
+            if curl --fail --silent --show-error --location --max-time 12 -H 'Cache-Control: no-cache' "${url}?verify=3a92e5f-${attempt}" -o /tmp/live.html; then
+              actual=$(git hash-object /tmp/live.html)
+              echo "Attempt ${attempt}: live Git blob ${actual}"
+              if [ "$actual" = "$expected" ]; then
+                matched=1
+                break
+              fi
+            fi
+            sleep 5
+          done
+          test "$matched" = 1
+          grep -Fq 'const MEDIA_ORDER19=' /tmp/live.html
+          grep -Fq 'MEDIA_CAPTIONS19=' /tmp/live.html
+          grep -Fq 'repeat(var(--cover-columns,3),minmax(0,1fr))' /tmp/live.html
+          count=0
+          for file in assets/classic-v15/data-*.js; do
+            curl --fail --silent --show-error --location --max-time 20 "${url}${file}?verify=3a92e5f" -o /tmp/live-chunk.js
+            cmp "$file" /tmp/live-chunk.js
+            count=$((count+1))
+            echo "MATCH: $file"
+          done
+          test "$count" = 18
+          echo 'LIVE VERIFIED: approved HTML and all 18 media data chunks match exactly'
