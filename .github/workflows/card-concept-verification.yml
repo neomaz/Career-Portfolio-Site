@@ -1,0 +1,89 @@
+name: Temporary card and concept verification
+on:
+  push:
+    branches: [verify/card-concept-20261213]
+permissions:
+  contents: read
+jobs:
+  ui:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install Playwright
+        run: |
+          python3 -m venv /tmp/ui-venv
+          /tmp/ui-venv/bin/pip install playwright==1.57.0
+          /tmp/ui-venv/bin/python -m playwright install --with-deps chromium
+      - name: Verify case links and responsive diagrams
+        run: |
+          /tmp/ui-venv/bin/python - <<'PY'
+          import json, threading, time, subprocess
+          from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+          from playwright.sync_api import sync_playwright
+          class Handler(SimpleHTTPRequestHandler):
+              def log_message(self,*args): pass
+          server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
+          threading.Thread(target=server.serve_forever,daemon=True).start()
+          url=f'http://127.0.0.1:{server.server_port}/'
+          failures=[]
+          def check(label, condition, actual=None):
+              print(json.dumps({'test':label,'pass':bool(condition),'actual':actual},ensure_ascii=False),flush=True)
+              if not condition:failures.append(label)
+          def state(p):
+              return p.evaluate('({v:view,a:arg,y:scrollY,length:history.length})')
+          def wait_view(p,v,a=None):
+              end=time.monotonic()+5
+              while time.monotonic()<end:
+                  s=state(p)
+                  if s['v']==v and (a is None or s['a']==a):return True
+                  p.wait_for_timeout(50)
+              return False
+          print('HTML blob',subprocess.check_output(['git','hash-object','index.html'],text=True).strip(),flush=True)
+          with sync_playwright() as pw:
+              browser=pw.chromium.launch()
+              mobile=dict(pw.devices['iPhone 13']);mobile.pop('default_browser_type',None)
+              for mode,opts in [('desktop',{'viewport':{'width':1280,'height':800}}),('mobile',mobile)]:
+                  ctx=browser.new_context(**opts)
+                  p=ctx.new_page();errors=[];bad=[]
+                  p.on('pageerror',lambda e:errors.append(str(e)))
+                  p.on('response',lambda r:bad.append(r.url) if r.request.resource_type=='script' and r.status>=400 else None)
+                  p.goto(url,wait_until='load');p.locator('#classic-title').wait_for()
+                  p.evaluate("go('domain',by['002'].domain)")
+                  card=p.locator('.casecard').filter(has_text='시설물·설치 위치·회계상 자산의 관리 단위와 관계 설계').first
+                  card.locator('.casefoot').click()
+                  check(mode+' case footer opens project',state(p)['v']=='project' and state(p)['a']=='002',state(p))
+                  p.go_back();check(mode+' browser back returns to domain',wait_view(p,'domain'))
+                  card.locator('h3').click()
+                  check(mode+' case title opens case',state(p)['v']=='case' and state(p)['a']=='002',state(p))
+                  p.evaluate("go('insights')")
+                  insight=p.locator('.inscard').filter(has_text='시설물·설치 위치·회계상 자산의 관리 단위와 관계 설계').first
+                  insight.locator('.insfoot').click()
+                  check(mode+' insight footer opens project',state(p)['v']=='project' and state(p)['a']=='002',state(p))
+                  p.go_back();check(mode+' back returns to insights',wait_view(p,'insights'))
+                  insight.locator('h3').click()
+                  check(mode+' insight title opens insight',state(p)['v']=='insight' and state(p)['a']=='model',state(p))
+                  p.evaluate("go('home')")
+                  serial=p.locator('#classic-004 .concept15')
+                  serial.wait_for()
+                  arrow=serial.locator('.concept-node15').first.evaluate("(e)=>getComputedStyle(e,'::after').content")
+                  check(mode+' sequential diagram connector',arrow not in ('none','normal','""'),arrow)
+                  parallel=p.locator('#classic-002 .concept15')
+                  parallel.wait_for()
+                  has_merge=parallel.locator('.concept-merge15').count()==1
+                  visible=has_merge and parallel.locator('.concept-merge15').is_visible()
+                  rail=parallel.locator('.concept-nodes15').evaluate("(e)=>getComputedStyle(e,'::before').content")
+                  check(mode+' parallel relationship connector',bool(visible or rail not in ('none','normal')),{'svg':visible,'rail':rail})
+                  for id in ['004','002','003','005','022','010','031','039','054']:
+                      p.evaluate("(id)=>go('case',id)",id)
+                      figure=p.locator('.case-evidence15 .concept15').first
+                      check(mode+' case diagram '+id,figure.count()==1 and figure.locator('.concept-node15').count()==3)
+                  check(mode+' no JavaScript or script HTTP errors',not errors and not bad,{'errors':errors,'failed':bad})
+                  ctx.close()
+              browser.close()
+          server.shutdown()
+          print('FAILED',failures,flush=True)
+          assert not failures,failures
+          PY
