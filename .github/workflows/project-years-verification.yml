@@ -1,0 +1,83 @@
+name: Temporary project year verification
+on:
+  push:
+    branches: [verify/project-years-20261213]
+permissions:
+  contents: read
+jobs:
+  years:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install Playwright
+        run: |
+          python3 -m venv /tmp/year-venv
+          /tmp/year-venv/bin/pip install playwright==1.57.0
+          /tmp/year-venv/bin/python -m playwright install --with-deps chromium
+      - name: Check data preservation and project labels on full site
+        run: |
+          /tmp/year-venv/bin/python - <<'PY'
+          import json, re, subprocess, threading, time
+          from pathlib import Path
+          from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+          from playwright.sync_api import sync_playwright
+          base='6ccc60f5a751501aa82349e65b4ee8695b2dcc20'
+          path='assets/classic-v15/data-00.js'
+          def parse_first(s):
+              raw=json.loads(re.fullmatch(r'window\.__cpV15Chunks\.push\((.*)\);\s*',s,re.S).group(1))
+              start=raw.index('[',raw.index('"projects"'))
+              projects,end=json.JSONDecoder().raw_decode(raw[start:])
+              return projects,raw[start+end:]
+          old,tail1=parse_first(subprocess.check_output(['git','show',base+':'+path]).decode())
+          new,tail2=parse_first(Path(path).read_text())
+          expected={'007':'2020','008':'2019','013':'2018','014':'2017','016':'2016','017':'2016','018':'2016','019':'2015','021':'2014','023':'2011','024':'2011','025':'2011','026':'2011','027':'2009','028':'2009','029':'2008','030':'2008','032':'2007','033':'2005–2006 (이력서 기재)','034':'2005','035':'2005','036':'2004','037':'2004','038':'2004','040':'2003','041':'2003','042':'2002','043':'2002','044':'2002','045':'2001','046':'2001','047':'2000','048':'2000','049':'1999','050':'1999','051':'2022–2023 (전체 연구기간)','055':'2007','056':'2009','057':'2012','058':'2012'}
+          assert len(old)==len(new)==58
+          assert len(expected)==40 and tail1==tail2
+          for a,b in zip(old,new):
+              assert {k:v for k,v in a.items() if k!='year'}=={k:v for k,v in b.items() if k!='year'}
+              assert b.get('year')==expected.get(a['id'],a.get('year'))
+          assert {p['id'] for p in new if not p.get('year')}=={'011','012'}
+          assert set(subprocess.check_output(['git','diff','--name-only',base,'HEAD'],text=True).splitlines())=={path,'index.html','.github/workflows/project-years-verification.yml'}
+          print('DATA: 40 restored, 16 preserved, 2 unknown, all other data unchanged',flush=True)
+          class Handler(SimpleHTTPRequestHandler):
+              def log_message(self,*args):pass
+          server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
+          threading.Thread(target=server.serve_forever,daemon=True).start()
+          url=f'http://127.0.0.1:{server.server_port}/'
+          with sync_playwright() as pw:
+              browser=pw.chromium.launch()
+              mobile=dict(pw.devices['iPhone 13']);mobile.pop('default_browser_type',None)
+              for name,opts in [('desktop',{'viewport':{'width':1280,'height':800}}),('mobile',mobile)]:
+                  ctx=browser.new_context(**opts)
+                  page=ctx.new_page();errors=[]
+                  page.on('pageerror',lambda e:errors.append(str(e)))
+                  page.goto(url,wait_until='load');page.locator('#classic-title').wait_for()
+                  page.evaluate("go('index')")
+                  rows=page.locator('#results button.rowlink')
+                  assert rows.count()==58,rows.count()
+                  for n,p in enumerate(new):
+                      row=rows.nth(n)
+                      label=row.locator('small').inner_text()
+                      assert label==(p.get('year') or '기간 미확인')+' / '+p['domain'],(p['id'],label)
+                  for p in new:
+                      page.evaluate("(id)=>go('project',id)",p['id'])
+                      label=page.locator('#app .detailhead .label').first.inner_text()
+                      assert label==(p.get('year') or '기간 미확인')+' / 프로젝트 / '+p['domain'],(p['id'],label)
+                  page.evaluate("go('index')")
+                  page.locator('#results button.rowlink').filter(has_text='산림청 임도 관리 시스템').click()
+                  assert page.evaluate("view==='project'&&arg==='035'")
+                  page.go_back()
+                  end=time.monotonic()+5
+                  while page.evaluate("view")!='index' and time.monotonic()<end:page.wait_for_timeout(50)
+                  assert page.evaluate("view")=='index'
+                  assert not errors,errors
+                  print(name+': 58 list labels + 58 detail labels + back navigation PASS',flush=True)
+                  ctx.close()
+              browser.close()
+          server.shutdown()
+          print('FULL SITE PROJECT YEAR VERIFICATION PASS',flush=True)
+          PY
