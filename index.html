@@ -264,9 +264,40 @@ const oldRelated13=related8;
 related8=function(v,a){if(v!=='case')return oldRelated13(v,a);const links=caseLinks13(a);if(!links.length)return oldRelated13(v,a);const first=links.slice(0,6),rest=links.slice(6);return `<section class="related8"><div class="relheader8"><div><div class="eyebrow">RELATED</div><h2>관련 콘텐츠</h2></div></div><div class="relgrid8">${first.map(relationCard8).join('')}</div>${rest.length?`<details class="relmore8"><summary>관련 내용 더 보기</summary><div class="relgrid8">${rest.map(relationCard8).join('')}</div></details>`:''}</section>`};
 // Restore location and search state when returning from a detail, without mutating source content.
 function snapshot13(){return {v:view,a:arg,y:window.scrollY,filter,query,workFilter,workQuery}}
-const history13=[];
-go=function(v,a=''){history13.push(snapshot13());view=v;arg=a;if(v==='index'){filter='전체';query=''}if(v==='workIndex'){workFilter=workType.includes(a)?a:'전체';workQuery=''}render();}
-back=function(){const x=history13.pop();if(!x){view='home';arg='';render();return;}view=x.v;arg=x.a;filter=x.filter;query=x.query;workFilter=x.workFilter;workQuery=x.workQuery;render(false);requestAnimationFrame(()=>window.scrollTo({top:x.y,behavior:'instant'}));}
+// Use the browser's session history as the single navigation stack.
+const HISTORY_KEY13='careerPortfolioNavigationV1';
+let historyDepth13=0,historyTimer13=0,restoreTicket13=0,restoring13=false;
+function historyEntry13(raw){const e=raw?.[HISTORY_KEY13];return e&&Number.isInteger(e.depth)&&e.depth>=0&&typeof e.screen?.v==='string'&&Number.isFinite(e.screen.y)?e:null;}
+function writeHistory13(method,screen=snapshot13()){
+  const previous=historyEntry13(history.state);
+  if(method==='replaceState'&&previous?.depth===historyDepth13&&JSON.stringify(previous.screen)===JSON.stringify(screen))return;
+  history[method]({[HISTORY_KEY13]:{depth:historyDepth13,screen}},'');
+}
+function saveHistory13(){clearTimeout(historyTimer13);historyTimer13=0;if(!restoring13)writeHistory13('replaceState');}
+function scheduleHistory13(){if(restoring13)return;clearTimeout(historyTimer13);historyTimer13=setTimeout(saveHistory13,300);}
+function restoreHistory13(entry){
+  clearTimeout(historyTimer13);historyTimer13=0;
+  const ticket=++restoreTicket13;restoring13=true;historyDepth13=entry.depth;
+  const x=entry.screen;view=x.v;arg=x.a;filter=x.filter;query=x.query;workFilter=x.workFilter;workQuery=x.workQuery;
+  render(false);window.scrollTo({top:x.y,behavior:'instant'});
+  requestAnimationFrame(()=>{if(ticket!==restoreTicket13)return;window.scrollTo({top:x.y,behavior:'instant'});restoring13=false;});
+}
+go=function(v,a=''){
+  ++restoreTicket13;restoring13=false;saveHistory13();
+  view=v;arg=a;if(v==='index'){filter='전체';query=''}if(v==='workIndex'){workFilter=workType.includes(a)?a:'전체';workQuery=''}
+  render();historyDepth13++;writeHistory13('pushState',{...snapshot13(),y:0});
+}
+back=function(){if(historyDepth13>0){++restoreTicket13;restoring13=false;saveHistory13();history.back();}else if(view!=='home'){go('home');}};
+function initHistory13(){
+  history.scrollRestoration='manual';
+  const entry=historyEntry13(history.state);
+  if(entry)restoreHistory13(entry);else{render();writeHistory13('replaceState');}
+  window.addEventListener('popstate',event=>{const next=historyEntry13(event.state);if(next)restoreHistory13(next);});
+  window.addEventListener('scroll',scheduleHistory13,{passive:true});
+  document.addEventListener('input',scheduleHistory13);
+  document.addEventListener('click',scheduleHistory13);
+  window.addEventListener('pagehide',saveHistory13);
+}
 const renderBase13=render;
 render=function(scroll=true){renderBase13(scroll);const app=document.getElementById('app');if(view==='project'&&!by[arg]?.pending){const aside=app.querySelector('.detailgrid aside .related');if(aside)aside.remove();}if(view!=='home'){const title=app.querySelector('h1');if(title){document.title=title.textContent+' | 홍광표';}}else document.title='홍광표 | 정보시스템 분석 및 설계';};
 
@@ -309,4 +340,4 @@ function pmDetail16(id){const x=PMBY16[id];if(!x)return pmIndex16('management');
 function pmCross16(id){const x=PMBY16[id];return x?`<section class="v6section pm-cross16"><h2>사업관리 및 리더십</h2><p>${esc(x[3])}</p>${btn(x[1],'pmCase',id,'classic-text')}</section>`:''}
 const pmOldCase16=caseDetail;caseDetail=function(id){let html=pmOldCase16(id);if(PMBY16[id])html=html.replace('<section class="v6section"><h2>수행 작업 및 설계 판단</h2>',pmCross16(id)+'<section class="v6section"><h2>수행 작업 및 설계 판단</h2>');return html};
 const pmOldDetail16=detail;detail=function(id){let html=pmOldDetail16(id);if(PMBY16[id])html=html.replace('<h2>수행 작업</h2>',pmCross16(id)+'<h2>수행 작업</h2>');return html};
-setClassicTheme(false);render();</script><div aria-label="작업 이미지 확대" class="media-lightbox" id="mediaLightbox" onclick="if(event.target===this)closeMedia()" role="dialog"><button onclick="closeMedia()">닫기 ×</button><figure><img alt=""/><figcaption></figcaption></figure></div></body></html>
+setClassicTheme(false);initHistory13();</script><div aria-label="작업 이미지 확대" class="media-lightbox" id="mediaLightbox" onclick="if(event.target===this)closeMedia()" role="dialog"><button onclick="closeMedia()">닫기 ×</button><figure><img alt=""/><figcaption></figcaption></figure></div></body></html>
