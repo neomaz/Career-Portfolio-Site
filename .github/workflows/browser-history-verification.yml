@@ -22,7 +22,7 @@ jobs:
       - name: Reproduce original and verify candidate against full site
         run: |
           /tmp/history-venv/bin/python - <<'PY'
-          import subprocess, threading, json
+          import subprocess, threading, json, time
           from pathlib import Path
           from functools import partial
           from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -45,9 +45,20 @@ jobs:
           def state(page):
               return page.evaluate('({v:view,a:arg,filter,query,y:scrollY,length:history.length})')
           def wait_view(page,v,a=None):
-              page.wait_for_function('x=>view===x.v&&(x.a===null||arg===x.a)',arg={'v':v,'a':a},timeout=10000)
+              deadline=time.monotonic()+10
+              while time.monotonic()<deadline:
+                  current=state(page)
+                  if current['v']==v and (a is None or current['a']==a):
+                      print('VIEW',v,a,'actual',current,flush=True)
+                      return
+                  page.wait_for_timeout(50)
+              raise AssertionError(f'Expected {v}/{a}, got {state(page)}')
           def scroll(page,y):
-              page.wait_for_function('y=>Math.abs(scrollY-y)<=16',arg=y,timeout=6000)
+              deadline=time.monotonic()+6
+              while time.monotonic()<deadline:
+                  if abs(page.evaluate('scrollY')-y)<=16:return
+                  page.wait_for_timeout(50)
+              raise AssertionError(f'Scroll expected {y}, got {page.evaluate("scrollY")}')
           results=[]
           try:
               with sync_playwright() as pw:
