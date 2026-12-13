@@ -34,15 +34,15 @@ jobs:
               return projects,raw[start+end:]
           old,tail1=parse_first(subprocess.check_output(['git','show',base+':'+path]).decode())
           new,tail2=parse_first(Path(path).read_text())
-          expected={'007':'2020','008':'2019','013':'2018','014':'2017','016':'2016','017':'2016','018':'2016','019':'2015','021':'2014','023':'2011','024':'2011','025':'2011','026':'2011','027':'2009','028':'2009','029':'2008','030':'2008','032':'2007','033':'2005–2006 (이력서 기재)','034':'2005','035':'2005','036':'2004','037':'2004','038':'2004','040':'2003','041':'2003','042':'2002','043':'2002','044':'2002','045':'2001','046':'2001','047':'2000','048':'2000','049':'1999','050':'1999','051':'2022–2023 (전체 연구기간)','055':'2007','056':'2009','057':'2012','058':'2012'}
+          expected={'011':'2018','012':'2018','007':'2020','008':'2019','013':'2018','014':'2017','016':'2016','017':'2016','018':'2016','019':'2015','021':'2014','023':'2011','024':'2011','025':'2011','026':'2011','027':'2009','028':'2009','029':'2008','030':'2008','032':'2007','033':'2005–2006 (이력서 기재)','034':'2005','035':'2005','036':'2004','037':'2004','038':'2004','040':'2003','041':'2003','042':'2002','043':'2002','044':'2002','045':'2001','046':'2001','047':'2000','048':'2000','049':'1999','050':'1999','051':'2022–2023 (전체 연구기간)','055':'2007','056':'2009','057':'2012','058':'2012'}
           assert len(old)==len(new)==58
-          assert len(expected)==40 and tail1==tail2
+          assert len(expected)==42 and tail1==tail2
           for a,b in zip(old,new):
               assert {k:v for k,v in a.items() if k!='year'}=={k:v for k,v in b.items() if k!='year'}
               assert b.get('year')==expected.get(a['id'],a.get('year'))
-          assert {p['id'] for p in new if not p.get('year')}=={'011','012'}
+          assert not [p['id'] for p in new if not p.get('year')]
           assert set(subprocess.check_output(['git','diff','--name-only',base,'HEAD'],text=True).splitlines())=={path,'index.html','.github/workflows/project-years-verification.yml'}
-          print('DATA: 40 restored, 16 preserved, 2 unknown, all other data unchanged',flush=True)
+          print('DATA: 42 restored, 16 preserved, no unknown years, all other data unchanged',flush=True)
           class Handler(SimpleHTTPRequestHandler):
               def log_message(self,*args):pass
           server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
