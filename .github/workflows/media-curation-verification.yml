@@ -1,0 +1,83 @@
+name: Temporary media curation verification
+on:
+  push:
+    branches: [verify/media-curation-20261214]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install Playwright
+        run: |
+          python3 -m venv /tmp/ui-venv
+          /tmp/ui-venv/bin/pip install playwright==1.57.0
+          /tmp/ui-venv/bin/python -m playwright install --with-deps chromium
+      - name: Verify gallery and navigation
+        run: |
+          /tmp/ui-venv/bin/python - <<'PY'
+          import json, threading, subprocess
+          from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+          from playwright.sync_api import sync_playwright
+          assert subprocess.check_output(['git','hash-object','index.html'],text=True).strip()=='10fbf69bd82962eb6248954ca417b7a5095641d1'
+          class Handler(SimpleHTTPRequestHandler):
+              def log_message(self,*args): pass
+          server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
+          threading.Thread(target=server.serve_forever,daemon=True).start()
+          url=f'http://127.0.0.1:{server.server_port}/'
+          expected={'004':[3,2,1,0],'005':[3,0,2,1],'031':[3,0,1,2],'010':[2,3,4,1,0],'022':[3,7,4,6,0,1,2,5,8],'020':[0,1,3,2],'021':[4,5,0,1,2,3],'029':[1,0],'007':[0,2,3,1],'008':[0],'011':[1,0,3,2,4],'012':[2,3,0,1],'014':[0,4,1,2,3],'016':[0,2,4,1,3],'019':[0,2,4,1,3]}
+          covers={'004':[3],'005':[3],'031':[3],'010':[1,0],'022':[3,7],'020':[0],'021':[0,4],'029':[1],'007':[0,2],'008':[0],'011':[1,0],'012':[2],'014':[0,1],'016':[0,2],'019':[0,2]}
+          cases={'004':[2,3],'005':[3,0],'022':[3,7],'010':[1,0],'031':[3,0]}
+          failures=[]; total=0
+          def check(label,ok,actual=None):
+              global total
+              total+=1
+              print(json.dumps({'test':label,'pass':bool(ok),'actual':actual},ensure_ascii=False),flush=True)
+              if not ok: failures.append(label)
+          with sync_playwright() as pw:
+              browser=pw.chromium.launch()
+              mobile=dict(pw.devices['iPhone 13']);mobile.pop('default_browser_type',None)
+              for mode,opts in [('desktop',{'viewport':{'width':1280,'height':900}}),('mobile',mobile)]:
+                  ctx=browser.new_context(**opts)
+                  p=ctx.new_page(); errors=[];bad=[]
+                  p.on('pageerror',lambda e:errors.append(str(e)))
+                  p.on('response',lambda r:bad.append(r.url) if r.request.resource_type in ('script','image') and r.status>=400 else None)
+                  p.goto(url,wait_until='load')
+                  p.locator('#classic-title').wait_for()
+                  check(mode+' project and media inventory',p.evaluate("P.length===58 && Object.keys(MEDIA).length===15 && Object.values(MEDIA).flat().length===67"))
+                  check(mode+' order mapping',p.evaluate("JSON.stringify(MEDIA_ORDER19)===JSON.stringify("+json.dumps(expected)+")"))
+                  for id,order in expected.items():
+                      p.evaluate("(id)=>go('project',id)",id)
+                      items=p.locator('.media-gallery .media-item')
+                      check(mode+' gallery count '+id,items.count()==len(order),items.count())
+                      if items.count()!=len(order):continue
+                      for pos,i in enumerate(order):
+                          item=items.nth(pos); img=item.locator('img')
+                          check(mode+' gallery image/caption '+id+'/'+str(i),img.evaluate("(el,args)=>el.getAttribute('src')===MEDIA[args[0]][args[1]].src && el.alt===MEDIA[args[0]][args[1]].caption",[id,i]))
+                          item.click()
+                          check(mode+' lightbox '+id+'/'+str(i),p.evaluate("([id,i])=>{const box=document.querySelector('#mediaLightbox');const im=box.querySelector('img');return box.classList.contains('open')&&im.getAttribute('src')===MEDIA[id][i].src&&im.alt===MEDIA[id][i].caption&&box.querySelector('figcaption').textContent.endsWith(MEDIA[id][i].caption)}",[id,i]))
+                          p.keyboard.press('Escape')
+                      check(mode+' cover '+id,p.evaluate("([id,indices])=>{const el=document.createElement('div');el.innerHTML=figure(by[id]);return JSON.stringify([...el.querySelectorAll('img')].map(x=>x.getAttribute('src')))===JSON.stringify(indices.map(i=>MEDIA[id][i].src))}",[id,covers[id]]))
+                  for id,indices in cases.items():
+                      p.evaluate("(id)=>go('case',id)",id)
+                      check(mode+' case evidence '+id,p.locator('.case-evidence15 .evidence-item15 img').evaluate_all("(els,args)=>JSON.stringify(els.map(x=>x.getAttribute('src')))===JSON.stringify(args[1].map(i=>MEDIA[args[0]][i].src))",[id,indices]))
+                      check(mode+' case rest '+id,p.locator('.media-gallery .media-item').count()==len(expected[id])-len(indices))
+                  p.evaluate("go('project','054')")
+                  check(mode+' OGC retained',p.locator('.project-diagram18 img').count()==1)
+                  p.evaluate("go('project','039')")
+                  check(mode+' EVDO retained',p.locator('.project-diagram18 img').count()==1)
+                  p.go_back();p.wait_for_function("()=>view==='project'&&arg==='054'")
+                  check(mode+' back',True)
+                  p.go_forward();p.wait_for_function("()=>view==='project'&&arg==='039'")
+                  check(mode+' forward',True)
+                  check(mode+' no JS or HTTP errors',not errors and not bad,{'errors':errors,'bad':bad})
+                  ctx.close()
+              browser.close()
+          server.shutdown()
+          print('TOTAL',total,'FAILED',failures,flush=True)
+          assert not failures,failures
+          PY
