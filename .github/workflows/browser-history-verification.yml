@@ -1,0 +1,101 @@
+name: Temporary browser history verification
+on:
+  push:
+    branches: [verify/browser-history-20261213]
+    paths: [index.html]
+permissions:
+  contents: read
+jobs:
+  history:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install Playwright
+        run: |
+          python3 -m venv /tmp/history-venv
+          /tmp/history-venv/bin/python -m pip install playwright==1.57.0
+          /tmp/history-venv/bin/python -m playwright install --with-deps chromium
+      - name: Reproduce original and verify candidate against full site
+        run: |
+          /tmp/history-venv/bin/python - <<'PY'
+          import subprocess, threading, json
+          from pathlib import Path
+          from functools import partial
+          from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+          from playwright.sync_api import sync_playwright
+          base='9f37524ec37c7bc05102a1cd4a55d23d14c98da5'
+          path=Path('index.html')
+          candidate=path.read_bytes()
+          original=subprocess.check_output(['git','show',base+':index.html'])
+          assert subprocess.check_output(['git','hash-object','--stdin'],input=original).decode().strip()=='80758843da29a3375be71c3bdb7b35c3711afeb6'
+          assert candidate!=original
+          changed=subprocess.check_output(['git','diff','--name-only',base,'HEAD'],text=True).splitlines()
+          assert sorted(changed)==['.github/workflows/browser-history-verification.yml','index.html'],changed
+          print('HEAD',subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),'candidate blob',subprocess.check_output(['git','hash-object','--stdin'],input=candidate).decode().strip(),flush=True)
+          class Handler(SimpleHTTPRequestHandler):
+              def log_message(self,*args): pass
+          server=ThreadingHTTPServer(('127.0.0.1',0),partial(Handler,directory=str(Path.cwd())))
+          thread=threading.Thread(target=server.serve_forever,daemon=True)
+          thread.start()
+          url=f'http://127.0.0.1:{server.server_port}/'
+          def state(page):
+              return page.evaluate('({v:view,a:arg,filter,query,y:scrollY,length:history.length})')
+          def wait_view(page,v,a=None):
+              page.wait_for_function('x=>view===x.v&&(x.a===null||arg===x.a)',arg={'v':v,'a':a},timeout=10000)
+          def scroll(page,y):
+              page.wait_for_function('y=>Math.abs(scrollY-y)<=16',arg=y,timeout=6000)
+          results=[]
+          try:
+              with sync_playwright() as pw:
+                  browser=pw.chromium.launch()
+                  mobile=dict(pw.devices['iPhone 13']);mobile.pop('default_browser_type',None)
+                  for mode,data in [('original',original),('candidate',candidate)]:
+                      path.write_bytes(data)
+                      for name,opts in [('desktop',{'viewport':{'width':1280,'height':800}}),('mobile-emulation',mobile)]:
+                          ctx=browser.new_context(**opts)
+                          page=ctx.new_page();errors=[];bad=[]
+                          page.on('pageerror',lambda e:errors.append(str(e)))
+                          page.on('response',lambda r:bad.append(f'{r.status} {r.url}') if r.request.resource_type=='script' and r.status>=400 else None)
+                          try:
+                              page.goto(url,wait_until='load',timeout=60000)
+                              wait_view(page,'home');page.locator('#classic-title').wait_for()
+                              h0=state(page)['length']
+                              nav=page.locator('.classic-actions').get_by_role('button',name='전체 프로젝트 ↗',exact=True)
+                              nav.scroll_into_view_if_needed();page.wait_for_timeout(450)
+                              home=state(page);nav.click();wait_view(page,'index')
+                              page.locator('.indexbar .filter').nth(1).click()
+                              row=page.locator('#results button.rowlink').first
+                              row.wait_for();term=row.locator('strong').inner_text()
+                              page.locator('input.search').fill(term);row.wait_for();row.scroll_into_view_if_needed()
+                              page.wait_for_timeout(450);listing=state(page)
+                              row.click();wait_view(page,'project')
+                              detail=state(page);delta=detail['length']-h0
+                              assert not errors and not bad,(errors,bad)
+                              if mode=='original':
+                                  assert delta==0,f'Unexpected baseline delta: {delta}'
+                              else:
+                                  assert delta==2,delta
+                                  page.go_back();wait_view(page,'index');scroll(page,listing['y'])
+                                  assert state(page)['filter']==listing['filter'] and page.locator('input.search').input_value()==term
+                                  page.go_back();wait_view(page,'home');scroll(page,home['y'])
+                                  page.go_forward();wait_view(page,'index');assert page.locator('input.search').input_value()==term
+                                  page.go_forward();wait_view(page,'project',detail['a'])
+                                  page.reload(wait_until='load');wait_view(page,'project',detail['a'])
+                                  page.locator('button[onclick="back()"]').first.click();wait_view(page,'index')
+                                  assert state(page)['filter']==listing['filter'] and page.locator('input.search').input_value()==term
+                                  assert not errors and not bad,(errors,bad)
+                              result={'mode':mode,'environment':name,'history_delta':delta,'pass':True}
+                              results.append(result);print(json.dumps(result),flush=True)
+                          finally:ctx.close()
+                  browser.close()
+          finally:
+              path.write_bytes(candidate)
+              server.shutdown();server.server_close();thread.join()
+          assert len(results)==4
+          assert not subprocess.check_output(['git','status','--porcelain'],text=True).strip()
+          print('FULL SITE HISTORY VERIFICATION: 4/4 passed',flush=True)
+          PY
