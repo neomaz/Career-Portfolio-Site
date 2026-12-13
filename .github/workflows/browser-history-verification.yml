@@ -2,7 +2,7 @@ name: Temporary browser history verification
 on:
   push:
     branches: [verify/browser-history-20261213]
-    paths: [index.html]
+    paths: [index.html, .github/workflows/browser-history-verification.yml]
 permissions:
   contents: read
 jobs:
@@ -61,8 +61,12 @@ jobs:
                           page.on('pageerror',lambda e:errors.append(str(e)))
                           page.on('response',lambda r:bad.append(f'{r.status} {r.url}') if r.request.resource_type=='script' and r.status>=400 else None)
                           try:
-                              page.goto(url,wait_until='load',timeout=60000)
-                              wait_view(page,'home');page.locator('#classic-title').wait_for()
+                              response=page.goto(url,wait_until='load',timeout=60000)
+                              print('START',mode,name,'http',response.status,'title',page.title(),flush=True)
+                              print('INIT',json.dumps(page.evaluate('''() => ({viewType:typeof view, appLength:document.getElementById('app')?.innerHTML.length, homeTitle:!!document.getElementById('classic-title'), scripts:[...document.scripts].map(s=>s.getAttribute('src')).filter(Boolean), chunkCount:window.__cpV15Chunks?.length})''')), 'errors',errors,'failed scripts',bad,flush=True)
+                              assert response.ok and not errors and not bad,(errors,bad)
+                              page.locator('#classic-title').wait_for(timeout=10000)
+                              wait_view(page,'home')
                               h0=state(page)['length']
                               nav=page.locator('.classic-actions').get_by_role('button',name='전체 프로젝트 ↗',exact=True)
                               nav.scroll_into_view_if_needed();page.wait_for_timeout(450)
@@ -90,6 +94,10 @@ jobs:
                                   assert not errors and not bad,(errors,bad)
                               result={'mode':mode,'environment':name,'history_delta':delta,'pass':True}
                               results.append(result);print(json.dumps(result),flush=True)
+                          except Exception:
+                              print('FAIL',mode,name,'errors',errors,'failed scripts',bad,'url',page.url,flush=True)
+                              print('CURRENT',page.evaluate('''() => ({view:typeof view==='undefined'?null:view, arg:typeof arg==='undefined'?null:arg, title:document.title, appLength:document.getElementById('app')?.innerHTML.length, y:scrollY})'''),flush=True)
+                              raise
                           finally:ctx.close()
                   browser.close()
           finally:
