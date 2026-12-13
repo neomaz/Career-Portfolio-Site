@@ -1,0 +1,35 @@
+name: Temporary live portfolio verification
+on:
+  push:
+    branches: [verify/visual-live-20261213]
+permissions:
+  contents: read
+jobs:
+  live:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Fetch deployed HTML and verify exact bytes
+        run: |
+          set -eu
+          url='https://neomaz.github.io/Career-Portfolio-Site/'
+          expected='e186a2b5343d36dbb86400971280e3e77b0c855e'
+          for attempt in $(seq 1 10); do
+            if curl --fail --silent --show-error --location --max-time 12 -H 'Cache-Control: no-cache' "${url}?verify=7d9aa30-${attempt}" -o /tmp/live.html; then
+              actual=$(git hash-object /tmp/live.html)
+              echo "Attempt ${attempt}: live Git blob ${actual}"
+              if [ "$actual" = "$expected" ]; then
+                grep -Fq 'function projectDiagram(' /tmp/live.html
+                ! grep -Fq '설명용 개념 표현 · 실제 고객 화면 아님' /tmp/live.html
+                curl --fail --silent --show-error --location --max-time 12 "${url}assets/07-ogc-components.svg" -o /tmp/ogc.svg
+                curl --fail --silent --show-error --location --max-time 12 "${url}assets/mobile-simulator.svg" -o /tmp/simulator.svg
+                test "$(git hash-object /tmp/ogc.svg)" = '426e21834d5f3a676b45b603bbeb2ffb1b9b276e'
+                test "$(git hash-object /tmp/simulator.svg)" = '5316d9547ab4a6f9ee70a0720107807c8dd8dbb5'
+                echo 'LIVE VERIFIED: HTML and both SVGs match approved bytes'
+                exit 0
+              fi
+            fi
+            sleep 5
+          done
+          echo 'Live version could not be confirmed'
+          exit 1
