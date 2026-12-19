@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 355" width="800" height="355">
+<title>ISP 산출물 체계 정합성</title>
+<desc>보고서 단계와 공통 품질관리 기준의 관계를 설명하는 개념도</desc>
+<rect width="800" height="355" fill="#F6F7F5"/>
+<text x="35" y="48" font-family="sans-serif" font-size="24" font-weight="bold" fill="#202624">ISP 산출물의 논리적 연계</text>
+<g font-family="sans-serif" text-anchor="middle" fill="#20332D">
+<rect x="35" y="90" width="160" height="80" rx="6" fill="#FFFFFF" stroke="#9EADA5" stroke-width="1.5"/><text x="115" y="136" font-size="20" font-weight="bold">현황분석</text>
+<rect x="225" y="90" width="160" height="80" rx="6" fill="#FFFFFF" stroke="#9EADA5" stroke-width="1.5"/><text x="305" y="136" font-size="20" font-weight="bold">BIA</text>
+<rect x="415" y="90" width="160" height="80" rx="6" fill="#FFFFFF" stroke="#9EADA5" stroke-width="1.5"/><text x="495" y="136" font-size="20" font-weight="bold">목표모델</text>
+<rect x="605" y="90" width="160" height="80" rx="6" fill="#FFFFFF" stroke="#9EADA5" stroke-width="1.5"/><text x="685" y="136" font-size="20" font-weight="bold">이행계획</text>
+<g fill="none" stroke="#A13D2C" stroke-width="2.5">
+<path d="M195 130 H225 M216 122 L225 130 L216 138"/><path d="M385 130 H415 M406 122 L415 130 L406 138"/><path d="M575 130 H605 M596 122 L605 130 L596 138"/>
+</g>
+<g stroke="#9EADA5" stroke-width="1.5" fill="none"><path d="M115 170 V205 M305 170 V205 M495 170 V205 M685 170 V205"/></g>
+<rect x="35" y="205" width="730" height="97" rx="6" fill="#20332D"/>
+<text x="400" y="242" font-size="20" font-weight="bold" fill="#FFFFFF">공통 산출물 및 품질관리체계</text>
+<text x="400" y="275" font-size="17" fill="#F5F8F4">목차 및 작성기준 / 요구사항 추적 / 정합성 검토</text>
+<text x="400" y="333" font-size="15" fill="#5B625F">설명용 개념도</text>
+</g>
+</svg>
